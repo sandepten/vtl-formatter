@@ -31,14 +31,20 @@ export function formatVtlTemplate(input: string): string {
   let pendingNewlines = 0;
   /** Source indentation after a newline (e.g. HTML indent); used when not inside a VTL block. */
   let pendingSourceIndent = "";
+  /** Column where each open structural block was written, so its close lands in the same column. */
+  const blockOpenerColumns: number[] = [];
 
   const currentIndent = () => " ".repeat(indentStack[indentStack.length - 1]!);
+
+  /** Column where the next character will land on the current line. */
+  const currentColumn = () =>
+    formattedVTL.length - formattedVTL.lastIndexOf("\n") - 1;
 
   /**
    * Build a line prefix without double-counting breaks.
    * pendingNewlines=2 means one intentional blank line between blocks.
    */
-  const takeLinePrefix = (force = true): string => {
+  const takeLinePrefix = (force = true, ignoreSourceIndent = false): string => {
     if (inlineMode || inJsonValueVar) {
       if (!force) {
         return "";
@@ -77,8 +83,9 @@ export function formatVtlTemplate(input: string): string {
     needsNewline = false;
 
     // Inside VTL blocks use structural indent; at root preserve source HTML/text indent
+    // unless a structural close needs to land at column zero.
     const indent =
-      indentStack.length > 1
+      indentStack.length > 1 || ignoreSourceIndent
         ? currentIndent()
         : pendingSourceIndent || currentIndent();
     pendingSourceIndent = "";
@@ -87,8 +94,13 @@ export function formatVtlTemplate(input: string): string {
     return "\n".repeat(toAdd) + indent;
   };
 
-  const appendOnOwnLine = (value: string) => {
-    formattedVTL += takeLinePrefix(true) + value;
+  const appendOnOwnLine = (
+    value: string,
+    isStructuralClose = false,
+  ): number => {
+    const prefix = takeLinePrefix(true, isStructuralClose);
+    formattedVTL += prefix + value;
+    return prefix.length - prefix.lastIndexOf("\n") - 1;
   };
 
   for (let i = 0; i < tokens.length; i++) {
@@ -480,8 +492,13 @@ export function formatVtlTemplate(input: string): string {
             // Keep #set map/object values compact; don't apply JSON block indent
             formattedVTL += token.value;
           } else {
-            appendOnOwnLine(token.value);
-            indentStack.push(indentStack[indentStack.length - 1]! + indentSize);
+            const openerColumn = appendOnOwnLine(token.value);
+            blockOpenerColumns.push(openerColumn);
+            const baseIndent =
+              indentStack.length === 1
+                ? openerColumn
+                : indentStack[indentStack.length - 1]!;
+            indentStack.push(baseIndent + indentSize);
             needsNewline = true;
           }
         } else if (token.value === "}" && !inJsonValueVar) {
@@ -491,12 +508,22 @@ export function formatVtlTemplate(input: string): string {
             if (indentStack.length > 1) {
               indentStack.pop();
             }
-            appendOnOwnLine(token.value);
+            const openerColumn = blockOpenerColumns.pop();
+            appendOnOwnLine(
+              token.value,
+              openerColumn === undefined || openerColumn === 0,
+            );
             needsNewline = true;
           }
         } else if (token.value === "[" && !inJsonValueVar && !processingSet) {
+          const openerColumn = currentColumn();
+          blockOpenerColumns.push(openerColumn);
           formattedVTL += token.value;
-          indentStack.push(indentStack[indentStack.length - 1]! + indentSize);
+          const baseIndent =
+            indentStack.length === 1
+              ? openerColumn
+              : indentStack[indentStack.length - 1]!;
+          indentStack.push(baseIndent + indentSize);
           needsNewline = true;
         } else if (
           token.value === "]" &&
@@ -506,7 +533,11 @@ export function formatVtlTemplate(input: string): string {
           if (indentStack.length > 1) {
             indentStack.pop();
           }
-          appendOnOwnLine(token.value);
+          const openerColumn = blockOpenerColumns.pop();
+          appendOnOwnLine(
+            token.value,
+            openerColumn === undefined || openerColumn === 0,
+          );
           needsNewline = true;
         } else if (token.value === "(" || token.value === ")") {
           if (processingSet) {

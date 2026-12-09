@@ -199,4 +199,30 @@ c
   it("formats directive argument commas as ', '", () => {
     expect(formatVtlTemplate('#say( "a" , "b" )')).toBe('#say("a", "b")');
   });
+
+  it("keeps a root closing bracket at column zero", () => {
+    expect(formatVtlTemplate("[1,2]")).toBe(`[
+  1,
+  2
+]`);
+  });
+
+  it("keeps an HTML-indented JSON block aligned with its opener", () => {
+    const input = `<div>
+  {
+    "a": 1
+  }
+</div>`;
+
+    expect(formatVtlTemplate(input)).toBe(input);
+  });
+
+  it("does not indent a root closing brace with leftover source spacing", () => {
+    expect(formatVtlTemplate('{"a": { "b": 1 } }')).toBe(`{
+  "a":
+  {
+    "b": 1
+  }
+}`);
+  });
 });
